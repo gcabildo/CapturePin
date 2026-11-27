@@ -17,6 +17,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -49,27 +51,11 @@ class ServicioRecorteFlotante : Service() {
         instancia = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         iniciarNotificacionPrimerPlano()
-
-    }
-
-    fun limpiarVistaConAnimacion() {
-        val vistaAnterior = vistaFlotante ?: return
-        vistaFlotante = null
-        vistaAnterior.animate()
-            .alpha(0f)
-            .setDuration(180L)
-            .withEndAction {
-                try {
-                    windowManager.removeView(vistaAnterior)
-                } catch (_: Exception) {}
-            }
-            .start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val vistaAnterior = vistaFlotante
         if (vistaAnterior != null) {
-            // Desvanece suavemente el recorte anterior antes de mostrar el nuevo
             vistaAnterior.animate()
                 .alpha(0f)
                 .setDuration(180L)
@@ -87,6 +73,20 @@ class ServicioRecorteFlotante : Service() {
             mostrarRecorteFlotante()
         }
         return START_NOT_STICKY
+    }
+
+    fun limpiarVistaConAnimacion() {
+        val vistaAnterior = vistaFlotante ?: return
+        vistaFlotante = null
+        vistaAnterior.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .withEndAction {
+                try {
+                    windowManager.removeView(vistaAnterior)
+                } catch (_: Exception) {}
+            }
+            .start()
     }
 
     private fun iniciarNotificacionPrimerPlano() {
@@ -156,6 +156,37 @@ class ServicioRecorteFlotante : Service() {
             visibility = View.GONE
         }
 
+        fun mostrarCapsulaAnimada() {
+            if (barraCapsula.visibility == View.VISIBLE && barraCapsula.alpha == 1f) return
+            barraCapsula.animate().cancel()
+            barraCapsula.visibility = View.VISIBLE
+            barraCapsula.alpha = 0f
+            barraCapsula.scaleX = 0.75f
+            barraCapsula.scaleY = 0.75f
+            barraCapsula.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(180L)
+                .setInterpolator(OvershootInterpolator(1.2f))
+                .start()
+        }
+
+        fun ocultarCapsulaAnimada() {
+            if (barraCapsula.visibility != View.VISIBLE) return
+            barraCapsula.animate().cancel()
+            barraCapsula.animate()
+                .alpha(0f)
+                .scaleX(0.75f)
+                .scaleY(0.75f)
+                .setDuration(130L)
+                .setInterpolator(AccelerateInterpolator())
+                .withEndAction {
+                    barraCapsula.visibility = View.GONE
+                }
+                .start()
+        }
+
         val btnCopiar = ImageButton(this).apply {
             setImageResource(R.drawable.ic_copiar)
             contentDescription = "Copiar al portapapeles"
@@ -165,7 +196,7 @@ class ServicioRecorteFlotante : Service() {
                 if (bitmapActual != null) {
                     copiarImagenAlPortapapeles(bitmapActual)
                 }
-                barraCapsula.visibility = View.GONE
+                ocultarCapsulaAnimada()
             }
         }
 
@@ -231,9 +262,7 @@ class ServicioRecorteFlotante : Service() {
                         val dy = (event.rawY - initialTouchY).toInt()
                         if (abs(dx) > 10 || abs(dy) > 10) {
                             seMovio = true
-                            if (barraCapsula.visibility == View.VISIBLE) {
-                                barraCapsula.visibility = View.GONE
-                            }
+                            ocultarCapsulaAnimada()
                         }
                         params.x = initialX + dx
                         params.y = initialY + dy
@@ -242,10 +271,10 @@ class ServicioRecorteFlotante : Service() {
                     }
                     MotionEvent.ACTION_UP -> {
                         if (!seMovio) {
-                            barraCapsula.visibility = if (barraCapsula.visibility == View.VISIBLE) {
-                                View.GONE
+                            if (barraCapsula.visibility == View.VISIBLE) {
+                                ocultarCapsulaAnimada()
                             } else {
-                                View.VISIBLE
+                                mostrarCapsulaAnimada()
                             }
                         }
                         return true
@@ -257,9 +286,6 @@ class ServicioRecorteFlotante : Service() {
 
         vistaFlotante = raizVertical
         windowManager.addView(raizVertical, params)
-
-        // Aparición suave del nuevo recorte
-
     }
 
     private fun copiarImagenAlPortapapeles(bitmap: Bitmap) {

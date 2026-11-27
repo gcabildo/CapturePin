@@ -30,27 +30,27 @@ class VistaSelectorRecorte(context: Context) : View(context) {
     private var anclaY = 0f
 
     val rect = RectF()
-    var onRectCambiado: ((RectF) -> Unit)? = null
+    var tieneSeleccion = false
+        private set
 
-    private var inicializado = false
+    var onRectCambiado: ((RectF) -> Unit)? = null
+    var onInicioTrazo: (() -> Unit)? = null
+    var onFinTrazo: ((Boolean) -> Unit)? = null
 
     private val radioTactilEsquina = 75f
-    private val tamanoMinimo = 80f
+    private val tamanoMinimo = 60f
 
-    // Pintura negra semitransparente para oscurecer lo que NO se va a recortar
     private val pinturaOscura = Paint().apply {
-        color = Color.parseColor("#66000000")
+        color = Color.parseColor("#B8000000")
         style = Paint.Style.FILL
     }
 
-    // Borde fino blanco alrededor del rectángulo
     private val pinturaBorde = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CCFFFFFF")
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
 
-    // Líneas blancas gruesas en forma de escuadra ("L") para las 4 esquinas
     private val pinturaEsquina = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.STROKE
@@ -58,24 +58,18 @@ class VistaSelectorRecorte(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (!inicializado && w > 0 && h > 0) {
-            val anchoInicial = w * 0.4f
-            val altoInicial = h * 0.10f
-            val left = (w - anchoInicial) / 2f
-            val top = (h - altoInicial) / 2f
-            rect.set(left, top, left + anchoInicial, top + altoInicial)
-            inicializado = true
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
 
-        // 4 bloques oscuros alrededor del rectángulo
+        if (!tieneSeleccion || rect.isEmpty) {
+            // Pantalla completamente oscurecida esperando el primer trazo libre
+            canvas.drawRect(0f, 0f, w, h, pinturaOscura)
+            return
+        }
+
+        // 4 bloques oscuros alrededor del recorte
         canvas.drawRect(0f, 0f, w, rect.top, pinturaOscura)
         canvas.drawRect(0f, rect.bottom, w, h, pinturaOscura)
         canvas.drawRect(0f, rect.top, rect.left, rect.bottom, pinturaOscura)
@@ -87,24 +81,23 @@ class VistaSelectorRecorte(context: Context) : View(context) {
         // Escuadras de líneas blancas en las 4 esquinas
         val largoLinea = min(40f, min(rect.width(), rect.height()) / 3f)
 
-        // Superior izquierda (┌)
+        // Superior izquierda
         canvas.drawLine(rect.left, rect.top, rect.left + largoLinea, rect.top, pinturaEsquina)
         canvas.drawLine(rect.left, rect.top, rect.left, rect.top + largoLinea, pinturaEsquina)
 
-        // Superior derecha (┐)
+        // Superior derecha
         canvas.drawLine(rect.right - largoLinea, rect.top, rect.right, rect.top, pinturaEsquina)
         canvas.drawLine(rect.right, rect.top, rect.right, rect.top + largoLinea, pinturaEsquina)
 
-        // Inferior izquierda (└)
+        // Inferior izquierda
         canvas.drawLine(rect.left, rect.bottom, rect.left + largoLinea, rect.bottom, pinturaEsquina)
         canvas.drawLine(rect.left, rect.bottom - largoLinea, rect.left, rect.bottom, pinturaEsquina)
 
-        // Inferior derecha (┘)
+        // Inferior derecha
         canvas.drawLine(rect.right - largoLinea, rect.bottom, rect.right, rect.bottom, pinturaEsquina)
         canvas.drawLine(rect.right, rect.bottom - largoLinea, rect.right, rect.bottom, pinturaEsquina)
 
         onRectCambiado?.invoke(rect)
-
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -115,11 +108,21 @@ class VistaSelectorRecorte(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 ultimoX = x
                 ultimoY = y
-                modoActual = detectarZonaTocada(x, y)
-                if (modoActual == ModoInteraccion.DIBUJAR_NUEVO) {
+                onInicioTrazo?.invoke()
+
+                if (!tieneSeleccion) {
+                    modoActual = ModoInteraccion.DIBUJAR_NUEVO
                     anclaX = x
                     anclaY = y
                     rect.set(x, y, x, y)
+                    tieneSeleccion = true
+                } else {
+                    modoActual = detectarZonaTocada(x, y)
+                    if (modoActual == ModoInteraccion.DIBUJAR_NUEVO) {
+                        anclaX = x
+                        anclaY = y
+                        rect.set(x, y, x, y)
+                    }
                 }
                 invalidate()
                 return true
@@ -179,14 +182,26 @@ class VistaSelectorRecorte(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (rect.width() < 25f && rect.height() < 25f) {
+                    // Si solo fue un toque accidental sin arrastrar, reiniciamos la selección
+                    rect.setEmpty()
+                    tieneSeleccion = false
+                    modoActual = ModoInteraccion.NINGUNO
+                    invalidate()
+                    onFinTrazo?.invoke(false)
+                    return true
+                }
+
                 if (rect.width() < tamanoMinimo) {
                     rect.right = min(width.toFloat(), rect.left + tamanoMinimo)
                 }
                 if (rect.height() < tamanoMinimo) {
                     rect.bottom = min(height.toFloat(), rect.top + tamanoMinimo)
                 }
+
                 modoActual = ModoInteraccion.NINGUNO
                 invalidate()
+                onFinTrazo?.invoke(true)
                 return true
             }
         }

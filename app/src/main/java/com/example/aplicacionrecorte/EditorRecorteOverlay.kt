@@ -11,13 +11,16 @@ import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
@@ -28,23 +31,23 @@ class EditorRecorteOverlay(
     private val bitmapOriginal: Bitmap
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var vistaRaiz: FrameLayout? = null
+    private var vistaRaiz: View? = null
     private var animandoFijado = false
 
     fun mostrar() {
         val contenedor = object : FrameLayout(context) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    if (!animandoFijado) {
-                        cerrar()
-                    }
+                    cerrar()
                     return true
                 }
                 return super.dispatchKeyEvent(event)
             }
+        }.apply {
+            isFocusableInTouchMode = true
+            requestFocus()
         }
 
-        // Imagen congelada cubriendo el 100% fisico de la pantalla sin escalar ni encoger
         val fondoCaptura = ImageView(context).apply {
             setImageBitmap(bitmapOriginal)
             scaleType = ImageView.ScaleType.FIT_XY
@@ -54,6 +57,31 @@ class EditorRecorteOverlay(
             alpha = 0f
         }
 
+        // Guía visual inicial centrada ("Arrastra para recortar")
+        val fondoGuia = GradientDrawable().apply {
+            setColor(Color.parseColor("#CC1F1F1F"))
+            cornerRadius = 50f
+            setStroke(2, Color.parseColor("#66FFFFFF"))
+        }
+
+        val textoGuia = TextView(context).apply {
+            text = "✎  Arrastra para recortar"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            background = fondoGuia
+            setPadding(44, 22, 44, 22)
+            elevation = 14f
+            alpha = 0f
+        }
+
+        val paramsGuia = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        // Cápsula oscura redondeada con los 3 íconos
         val fondoCapsula = GradientDrawable().apply {
             setColor(Color.parseColor("#E6262626"))
             cornerRadius = 60f
@@ -65,7 +93,7 @@ class EditorRecorteOverlay(
             background = fondoCapsula
             setPadding(24, 12, 24, 12)
             elevation = 12f
-            alpha = 0f
+            visibility = View.GONE
         }
 
         val btnFijar = crearBotonIcono(R.drawable.ic_fijar, "Fijar arriba") {
@@ -93,74 +121,103 @@ class EditorRecorteOverlay(
             FrameLayout.LayoutParams.WRAP_CONTENT
         )
 
-        contenedor.addView(
-            fondoCaptura,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-        contenedor.addView(
-            selector,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
+        contenedor.addView(fondoCaptura)
+        contenedor.addView(selector)
+        contenedor.addView(textoGuia, paramsGuia)
         contenedor.addView(barraCapsula, paramsCapsula)
 
-        selector.onRectCambiado = { rect: RectF ->
-            barraCapsula.post {
-                val anchoCapsula = barraCapsula.width
-                val altoCapsula = barraCapsula.height
-                val margen = 24f
+        fun actualizarPosicionCapsula(rect: RectF) {
+            val anchoCapsula = barraCapsula.width
+            val altoCapsula = barraCapsula.height
+            val margen = 24f
 
-                val xIdeal = rect.centerX() - (anchoCapsula / 2f)
-                barraCapsula.x = xIdeal.coerceIn(
-                    24f,
-                    (contenedor.width - anchoCapsula - 24f).coerceAtLeast(24f)
-                )
+            val xIdeal = rect.centerX() - (anchoCapsula / 2f)
+            barraCapsula.x = xIdeal.coerceIn(24f, (contenedor.width - anchoCapsula - 24f).coerceAtLeast(24f))
 
-                val yDebajo = rect.bottom + margen
-                barraCapsula.y = if (yDebajo + altoCapsula < contenedor.height - 60f) {
-                    yDebajo
-                } else {
-                    (rect.top - altoCapsula - margen).coerceAtLeast(60f)
-                }
+            val yDebajo = rect.bottom + margen
+            barraCapsula.y = if (yDebajo + altoCapsula < contenedor.height - 60f) {
+                yDebajo
+            } else {
+                (rect.top - altoCapsula - margen).coerceAtLeast(60f)
             }
         }
 
-        // Overlay a pantalla fisica completa (sin animaciones de Activity ni margenes de barras)
-        val params = WindowManager.LayoutParams(
+        selector.onRectCambiado = { rect: RectF ->
+            if (barraCapsula.visibility == View.VISIBLE) {
+                actualizarPosicionCapsula(rect)
+            }
+        }
+
+        // Al empezar a tocar o arrastrar, ocultamos la guía inicial y la cápsula
+        selector.onInicioTrazo = {
+            if (textoGuia.visibility == View.VISIBLE) {
+                textoGuia.animate()
+                    .alpha(0f)
+                    .setDuration(120L)
+                    .withEndAction { textoGuia.visibility = View.GONE }
+                    .start()
+            }
+            if (barraCapsula.visibility == View.VISIBLE) {
+                barraCapsula.animate().cancel()
+                barraCapsula.animate()
+                    .alpha(0f)
+                    .scaleX(0.8f)
+                    .scaleY(0.8f)
+                    .setDuration(100L)
+                    .setInterpolator(AccelerateInterpolator())
+                    .withEndAction { barraCapsula.visibility = View.GONE }
+                    .start()
+            }
+        }
+
+        // Al soltar el dedo, si hay un recorte válido mostramos la cápsula con zoom-in
+        selector.onFinTrazo = { valido: Boolean ->
+            if (valido) {
+                barraCapsula.visibility = View.VISIBLE
+                barraCapsula.post {
+                    actualizarPosicionCapsula(selector.rect)
+                    barraCapsula.alpha = 0f
+                    barraCapsula.scaleX = 0.75f
+                    barraCapsula.scaleY = 0.75f
+                    barraCapsula.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(180L)
+                        .setInterpolator(OvershootInterpolator(1.2f))
+                        .start()
+                }
+            } else {
+                // Si dio un toque vacío sin arrastrar, volvemos a mostrar la guía
+                textoGuia.visibility = View.VISIBLE
+                textoGuia.animate().alpha(1f).setDuration(150L).start()
+            }
+        }
+
+        val paramsVentana = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
-        contenedor.isFocusableInTouchMode = true
-        contenedor.requestFocus()
-
         vistaRaiz = contenedor
-        windowManager.addView(contenedor, params)
+        windowManager.addView(contenedor, paramsVentana)
 
-        // Desvanecido suave del velo oscuro y la barra de botones sobre la pantalla congelada
+        // Desvanecido suave inicial del velo oscuro y la guía
         selector.animate()
             .alpha(1f)
             .setDuration(220L)
             .setInterpolator(DecelerateInterpolator())
             .start()
 
-        barraCapsula.animate()
+        textoGuia.animate()
             .alpha(1f)
-            .setDuration(220L)
+            .setDuration(250L)
             .setInterpolator(DecelerateInterpolator())
             .start()
     }
@@ -197,9 +254,9 @@ class EditorRecorteOverlay(
 
         contenedor.addView(vistaVoladora, paramsVoladora)
 
-        barraCapsula.animate().alpha(0f).setDuration(100L).start()
-        selector.animate().alpha(0f).setDuration(100L).start()
-        fondoCaptura.animate().alpha(0f).setDuration(120L).start()
+        barraCapsula.animate().alpha(0f).setDuration(100).start()
+        selector.animate().alpha(0f).setDuration(100).start()
+        fondoCaptura.animate().alpha(0f).setDuration(120).start()
 
         val anchoPantalla = context.resources.displayMetrics.widthPixels
         val altoPantalla = context.resources.displayMetrics.heightPixels
@@ -242,8 +299,8 @@ class EditorRecorteOverlay(
 
     private fun obtenerBitmapRecortado(selector: VistaSelectorRecorte): Bitmap? {
         val rect = selector.rect
-        if (rect.width() < 20f || rect.height() < 20f) {
-            Toast.makeText(context, "Selecciona un área válida", Toast.LENGTH_SHORT).show()
+        if (!selector.tieneSeleccion || rect.width() < 20f || rect.height() < 20f) {
+            Toast.makeText(context, "Arrastra el dedo para seleccionar un área", Toast.LENGTH_SHORT).show()
             return null
         }
 
@@ -280,10 +337,11 @@ class EditorRecorteOverlay(
     }
 
     fun cerrar() {
-        val vista = vistaRaiz ?: return
+        vistaRaiz?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
+        }
         vistaRaiz = null
-        try {
-            windowManager.removeView(vista)
-        } catch (_: Exception) {}
     }
 }

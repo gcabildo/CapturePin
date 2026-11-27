@@ -35,15 +35,58 @@ class ServicioRecorteFlotante : Service() {
 
     companion object {
         var imagenRecortada: Bitmap? = null
+        private var instancia: ServicioRecorteFlotante? = null
+
+        fun desvanecerYRemoverAnterior() {
+            instancia?.limpiarVistaConAnimacion()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        instancia = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         iniciarNotificacionPrimerPlano()
-        mostrarRecorteFlotante()
+
+    }
+
+    fun limpiarVistaConAnimacion() {
+        val vistaAnterior = vistaFlotante ?: return
+        vistaFlotante = null
+        vistaAnterior.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .withEndAction {
+                try {
+                    windowManager.removeView(vistaAnterior)
+                } catch (_: Exception) {}
+            }
+            .start()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val vistaAnterior = vistaFlotante
+        if (vistaAnterior != null) {
+            // Desvanece suavemente el recorte anterior antes de mostrar el nuevo
+            vistaAnterior.animate()
+                .alpha(0f)
+                .setDuration(180L)
+                .withEndAction {
+                    try {
+                        windowManager.removeView(vistaAnterior)
+                    } catch (_: Exception) {}
+                    if (vistaFlotante === vistaAnterior) {
+                        vistaFlotante = null
+                    }
+                    mostrarRecorteFlotante()
+                }
+                .start()
+        } else {
+            mostrarRecorteFlotante()
+        }
+        return START_NOT_STICKY
     }
 
     private fun iniciarNotificacionPrimerPlano() {
@@ -70,13 +113,11 @@ class ServicioRecorteFlotante : Service() {
         val anchoImagen = bitmapActual?.width ?: 500
         val altoImagen = bitmapActual?.height ?: 200
 
-        // Contenedor raíz vertical
         val raizVertical = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // Marco con dimensiones fijas exactas para que nunca cambie de tamaño
         val marcoImagen = FrameLayout(this).apply {
             setBackgroundColor(Color.DKGRAY)
             setPadding(6, 6, 6, 6)
@@ -101,7 +142,6 @@ class ServicioRecorteFlotante : Service() {
             altoImagen + 12
         )
 
-        // Cápsula oscura redondeada debajo del recorte
         val fondoCapsula = GradientDrawable().apply {
             setColor(Color.parseColor("#E6262626"))
             cornerRadius = 60f
@@ -113,7 +153,7 @@ class ServicioRecorteFlotante : Service() {
             background = fondoCapsula
             setPadding(20, 8, 20, 8)
             elevation = 12f
-            visibility = View.INVISIBLE // INVISIBLE mantiene el layout estable sin redimensionar la imagen
+            visibility = View.GONE
         }
 
         val btnCopiar = ImageButton(this).apply {
@@ -125,7 +165,7 @@ class ServicioRecorteFlotante : Service() {
                 if (bitmapActual != null) {
                     copiarImagenAlPortapapeles(bitmapActual)
                 }
-                barraCapsula.visibility = View.INVISIBLE
+                barraCapsula.visibility = View.GONE
             }
         }
 
@@ -192,7 +232,7 @@ class ServicioRecorteFlotante : Service() {
                         if (abs(dx) > 10 || abs(dy) > 10) {
                             seMovio = true
                             if (barraCapsula.visibility == View.VISIBLE) {
-                                barraCapsula.visibility = View.INVISIBLE
+                                barraCapsula.visibility = View.GONE
                             }
                         }
                         params.x = initialX + dx
@@ -203,7 +243,7 @@ class ServicioRecorteFlotante : Service() {
                     MotionEvent.ACTION_UP -> {
                         if (!seMovio) {
                             barraCapsula.visibility = if (barraCapsula.visibility == View.VISIBLE) {
-                                View.INVISIBLE
+                                View.GONE
                             } else {
                                 View.VISIBLE
                             }
@@ -217,8 +257,10 @@ class ServicioRecorteFlotante : Service() {
 
         vistaFlotante = raizVertical
         windowManager.addView(raizVertical, params)
-    }
 
+        // Aparición suave del nuevo recorte
+
+    }
 
     private fun copiarImagenAlPortapapeles(bitmap: Bitmap) {
         try {
@@ -243,7 +285,13 @@ class ServicioRecorteFlotante : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        vistaFlotante?.let { windowManager.removeView(it) }
+        instancia = null
+        vistaFlotante?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
+        }
+        vistaFlotante = null
         imagenRecortada = null
     }
 }

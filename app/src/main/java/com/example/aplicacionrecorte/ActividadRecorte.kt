@@ -124,9 +124,10 @@ class ActividadRecorte : ComponentActivity() {
         recorte: Bitmap
     ) {
         animandoFijado = true
+        ServicioRecorteFlotante.desvanecerYRemoverAnterior()
+
         val rectOrigen = RectF(selector.rect)
 
-        // Creamos una tarjeta visual con el recorte exacto en su posición original
         val vistaVoladora = ImageView(this).apply {
             setImageBitmap(recorte)
             scaleType = ImageView.ScaleType.FIT_XY
@@ -134,6 +135,10 @@ class ActividadRecorte : ComponentActivity() {
             setPadding(6, 6, 6, 6)
             elevation = 20f
         }
+
+        // Dimensiones finales idénticas a las de ServicioRecorteFlotante
+        val anchoFinal = recorte.width + 12
+        val altoFinal = recorte.height + 12
 
         val paramsVoladora = FrameLayout.LayoutParams(
             rectOrigen.width().toInt(),
@@ -144,20 +149,27 @@ class ActividadRecorte : ComponentActivity() {
 
         contenedor.addView(vistaVoladora, paramsVoladora)
 
-        // Desvanecemos rápido la capa oscura para ver directamente la app de abajo mientras vuela el recorte
         barraCapsula.animate().alpha(0f).setDuration(100).start()
         selector.animate().alpha(0f).setDuration(100).start()
         fondoCaptura.animate().alpha(0f).setDuration(120).start()
 
+        // Destino idéntico al píxel con ServicioRecorteFlotante
+        val anchoPantalla = resources.displayMetrics.widthPixels
+        val altoPantalla = resources.displayMetrics.heightPixels
+        val margenDerecho = 32
+        val destinoX = (anchoPantalla - anchoFinal - margenDerecho).coerceAtLeast(16).toFloat()
+        val destinoY = (altoPantalla * 0.25f).toInt().toFloat()
 
-        // Destino: esquina superior derecha (coincide con ServicioRecorteFlotante)
-        val margenDerecho = 32f
-        val destinoX = (contenedor.width - rectOrigen.width() - margenDerecho).coerceAtLeast(16f)
-        val destinoY = contenedor.height * 0.25f
+        vistaVoladora.pivotX = 0f
+        vistaVoladora.pivotY = 0f
+        val escalaX = anchoFinal.toFloat() / rectOrigen.width()
+        val escalaY = altoFinal.toFloat() / rectOrigen.height()
 
         vistaVoladora.animate()
             .x(destinoX)
             .y(destinoY)
+            .scaleX(escalaX)
+            .scaleY(escalaY)
             .setDuration(320L)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
@@ -172,9 +184,8 @@ class ActividadRecorte : ComponentActivity() {
                 }, 80L)
             }
             .start()
-
-
     }
+
 
     private fun crearBotonIcono(resId: Int, descripcion: String, accion: () -> Unit): ImageButton {
         return ImageButton(this).apply {

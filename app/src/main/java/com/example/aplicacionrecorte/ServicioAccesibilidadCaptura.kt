@@ -1,8 +1,10 @@
 package com.example.aplicacionrecorte
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
@@ -28,34 +30,47 @@ class ServicioAccesibilidadCaptura : AccessibilityService() {
     }
 
     fun tomarCapturaInstantanea() {
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            Executors.newSingleThreadExecutor(),
-            object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    val hardwareBuffer = screenshot.hardwareBuffer
-                    val colorSpace = screenshot.colorSpace
-                    val bitmapHardware = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                Executors.newSingleThreadExecutor(),
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        try {
+                            val hardwareBuffer = screenshot.hardwareBuffer
+                            val colorSpace = screenshot.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB)
+                            val bitmapHardware = Bitmap.wrapHardwareBuffer(hardwareBuffer, colorSpace)
+                            val bitmapCopia = bitmapHardware?.copy(Bitmap.Config.ARGB_8888, false)
+                            hardwareBuffer.close()
 
-                    // Convertimos a ARGB_8888 mutable para poder recortarlo sin problemas
-                    val bitmapCopia = bitmapHardware?.copy(Bitmap.Config.ARGB_8888, false)
-                    hardwareBuffer.close()
-
-                    if (bitmapCopia != null) {
-                        ActividadRecorte.capturaCompleta = bitmapCopia
-                        val intent = Intent(this@ServicioAccesibilidadCaptura, ActividadRecorte::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (bitmapCopia != null) {
+                                Handler(Looper.getMainLooper()).post {
+                                    EditorRecorteOverlay(
+                                        this@ServicioAccesibilidadCaptura,
+                                        bitmapCopia
+                                    ).mostrar()
+                                }
+                            } else {
+                                mostrarAviso("No se pudo procesar el bitmap de la captura")
+                            }
+                        } catch (e: Exception) {
+                            mostrarAviso("Error procesando imagen: ${e.message}")
                         }
-                        startActivity(intent)
                     }
-                }
 
-                override fun onFailure(errorCode: Int) {
-                    mainExecutor.execute {
-                        Toast.makeText(this@ServicioAccesibilidadCaptura, "Error al capturar: $errorCode", Toast.LENGTH_SHORT).show()
+                    override fun onFailure(errorCode: Int) {
+                        mostrarAviso("Fallo takeScreenshot, código: $errorCode")
                     }
                 }
-            }
-        )
+            )
+        } catch (e: Exception) {
+            mostrarAviso("Error al invocar captura: ${e.message}")
+        }
+    }
+
+    private fun mostrarAviso(mensaje: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(this, mensaje, Toast.LENGTH_LONG).show()
+        }
     }
 }

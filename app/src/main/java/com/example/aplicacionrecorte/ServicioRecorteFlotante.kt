@@ -4,10 +4,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
@@ -16,7 +20,13 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.abs
 
 class ServicioRecorteFlotante : Service() {
 
@@ -25,8 +35,6 @@ class ServicioRecorteFlotante : Service() {
 
     companion object {
         var imagenRecortada: Bitmap? = null
-        var posX: Int = -1
-        var posY: Int = 120
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -50,7 +58,7 @@ class ServicioRecorteFlotante : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Recorte fijado en pantalla")
-            .setContentText("Arrastra para mover o toca X para cerrar")
+            .setContentText("Toca el recorte para copiar o cerrar")
             .setSmallIcon(android.R.drawable.ic_menu_crop)
             .build()
 
@@ -58,58 +66,115 @@ class ServicioRecorteFlotante : Service() {
     }
 
     private fun mostrarRecorteFlotante() {
-        val contenedor = FrameLayout(this).apply {
+        val bitmapActual = imagenRecortada
+        val anchoImagen = bitmapActual?.width ?: 500
+        val altoImagen = bitmapActual?.height ?: 200
+
+        // Contenedor raíz vertical
+        val raizVertical = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        // Marco con dimensiones fijas exactas para que nunca cambie de tamaño
+        val marcoImagen = FrameLayout(this).apply {
             setBackgroundColor(Color.DKGRAY)
             setPadding(6, 6, 6, 6)
+            elevation = 10f
         }
 
         val imageView = ImageView(this).apply {
-            if (imagenRecortada != null) {
-                setImageBitmap(imagenRecortada)
+            adjustViewBounds = false
+            scaleType = ImageView.ScaleType.FIT_XY
+            if (bitmapActual != null) {
+                setImageBitmap(bitmapActual)
             } else {
-                // Cuadro azul de prueba
                 setBackgroundColor(Color.parseColor("#1E88E5"))
-                minimumWidth = 500
-                minimumHeight = 200
             }
         }
 
-        val botonCerrar = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setBackgroundColor(Color.parseColor("#AA000000"))
+        val paramsImageView = FrameLayout.LayoutParams(anchoImagen, altoImagen)
+        marcoImagen.addView(imageView, paramsImageView)
+
+        val paramsMarco = LinearLayout.LayoutParams(
+            anchoImagen + 12,
+            altoImagen + 12
+        )
+
+        // Cápsula oscura redondeada debajo del recorte
+        val fondoCapsula = GradientDrawable().apply {
+            setColor(Color.parseColor("#E6262626"))
+            cornerRadius = 60f
+        }
+
+        val barraCapsula = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = fondoCapsula
+            setPadding(20, 8, 20, 8)
+            elevation = 12f
+            visibility = View.INVISIBLE // INVISIBLE mantiene el layout estable sin redimensionar la imagen
+        }
+
+        val btnCopiar = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_copiar)
+            contentDescription = "Copiar al portapapeles"
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(28, 16, 28, 16)
+            setOnClickListener {
+                if (bitmapActual != null) {
+                    copiarImagenAlPortapapeles(bitmapActual)
+                }
+                barraCapsula.visibility = View.INVISIBLE
+            }
+        }
+
+        val btnCerrar = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_cerrar)
+            contentDescription = "Cerrar recorte"
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(28, 16, 28, 16)
             setOnClickListener {
                 stopSelf()
             }
         }
 
-        val paramsCerrar = FrameLayout.LayoutParams(80, 80).apply {
-            gravity = Gravity.TOP or Gravity.END
+        barraCapsula.addView(btnCopiar)
+        barraCapsula.addView(btnCerrar)
+
+        val paramsCapsula = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = 14
         }
 
-        contenedor.addView(imageView)
-        contenedor.addView(botonCerrar, paramsCerrar)
+        raizVertical.addView(marcoImagen, paramsMarco)
+        raizVertical.addView(barraCapsula, paramsCapsula)
 
         val anchoPantalla = resources.displayMetrics.widthPixels
-        val anchoRecorte = imagenRecortada?.width ?: 500
+        val altoPantalla = resources.displayMetrics.heightPixels
+        val margenDerecho = 32
+        val destinoY = (altoPantalla * 0.25f).toInt()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = if (posX >= 0) posX else (anchoPantalla - anchoRecorte - 32).coerceAtLeast(16)
-            y = posY
+            x = (anchoPantalla - (anchoImagen + 12) - margenDerecho).coerceAtLeast(16)
+            y = destinoY
         }
 
-
-        contenedor.setOnTouchListener(object : View.OnTouchListener {
+        marcoImagen.setOnTouchListener(object : View.OnTouchListener {
             private var initialX = 0
             private var initialY = 0
             private var initialTouchX = 0f
             private var initialTouchY = 0f
+            private var seMovio = false
 
             override fun onTouch(v: View?, event: MotionEvent): Boolean {
                 when (event.action) {
@@ -118,12 +183,31 @@ class ServicioRecorteFlotante : Service() {
                         initialY = params.y
                         initialTouchX = event.rawX
                         initialTouchY = event.rawY
+                        seMovio = false
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = initialX + (event.rawX - initialTouchX).toInt()
-                        params.y = initialY + (event.rawY - initialTouchY).toInt()
-                        windowManager.updateViewLayout(contenedor, params)
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (abs(dx) > 10 || abs(dy) > 10) {
+                            seMovio = true
+                            if (barraCapsula.visibility == View.VISIBLE) {
+                                barraCapsula.visibility = View.INVISIBLE
+                            }
+                        }
+                        params.x = initialX + dx
+                        params.y = initialY + dy
+                        windowManager.updateViewLayout(raizVertical, params)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!seMovio) {
+                            barraCapsula.visibility = if (barraCapsula.visibility == View.VISIBLE) {
+                                View.INVISIBLE
+                            } else {
+                                View.VISIBLE
+                            }
+                        }
                         return true
                     }
                 }
@@ -131,8 +215,30 @@ class ServicioRecorteFlotante : Service() {
             }
         })
 
-        vistaFlotante = contenedor
-        windowManager.addView(contenedor, params)
+        vistaFlotante = raizVertical
+        windowManager.addView(raizVertical, params)
+    }
+
+
+    private fun copiarImagenAlPortapapeles(bitmap: Bitmap) {
+        try {
+            val carpeta = File(cacheDir, "recortes").apply { mkdirs() }
+            carpeta.listFiles()?.forEach { it.delete() }
+
+            val archivo = File(carpeta, "recorte_${System.currentTimeMillis()}.png")
+            FileOutputStream(archivo).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", archivo)
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newUri(contentResolver, "Recorte", uri)
+            clipboard.setPrimaryClip(clip)
+
+            Toast.makeText(this, "Recorte copiado al portapapeles", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error al copiar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onDestroy() {

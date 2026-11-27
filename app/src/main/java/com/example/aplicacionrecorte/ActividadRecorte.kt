@@ -152,9 +152,8 @@ class ActividadRecorte : ComponentActivity() {
 
         // Destino: esquina superior derecha (coincide con ServicioRecorteFlotante)
         val margenDerecho = 32f
-        val margenSuperior = 120f
         val destinoX = (contenedor.width - rectOrigen.width() - margenDerecho).coerceAtLeast(16f)
-        val destinoY = margenSuperior
+        val destinoY = contenedor.height * 0.25f
 
         vistaVoladora.animate()
             .x(destinoX)
@@ -162,19 +161,18 @@ class ActividadRecorte : ComponentActivity() {
             .setDuration(320L)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
-                // 1. Lanzamos el recorte flotante real en su lugar
                 ServicioRecorteFlotante.imagenRecortada = recorte
                 capturaCompleta = null
                 startForegroundService(Intent(this, ServicioRecorteFlotante::class.java))
 
-                // 2. Ocultamos la vista voladora de inmediato para que no se vea deslizarse al cerrar
-                vistaVoladora.visibility = View.GONE
-
-                // 3. Anulamos la animación de cierre moderna de Android 14-17
-                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-                finishAndRemoveTask()
+                vistaVoladora.postDelayed({
+                    vistaVoladora.visibility = View.GONE
+                    overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                    finishAndRemoveTask()
+                }, 80L)
             }
             .start()
+
 
     }
 

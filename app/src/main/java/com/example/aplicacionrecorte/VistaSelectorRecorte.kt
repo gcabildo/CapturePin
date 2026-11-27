@@ -61,8 +61,8 @@ class VistaSelectorRecorte(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!inicializado && w > 0 && h > 0) {
-            val anchoInicial = w * 0.7f
-            val altoInicial = h * 0.18f
+            val anchoInicial = w * 0.4f
+            val altoInicial = h * 0.10f
             val left = (w - anchoInicial) / 2f
             val top = (h - altoInicial) / 2f
             rect.set(left, top, left + anchoInicial, top + altoInicial)

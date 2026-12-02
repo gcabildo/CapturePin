@@ -1,5 +1,6 @@
-package com.example.aplicacionrecorte
+package com.srcabildini.ScreenPin
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,12 +14,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -29,6 +32,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
+import kotlin.math.min
 
 class ServicioRecorteFlotante : Service() {
 
@@ -101,7 +105,7 @@ class ServicioRecorteFlotante : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Recorte fijado en pantalla")
-            .setContentText("Toca el recorte para copiar o cerrar")
+            .setContentText("Toca el recorte para opciones o doble toque para ampliar")
             .setSmallIcon(android.R.drawable.ic_menu_crop)
             .build()
 
@@ -110,8 +114,22 @@ class ServicioRecorteFlotante : Service() {
 
     private fun mostrarRecorteFlotante() {
         val bitmapActual = imagenRecortada
-        val anchoImagen = bitmapActual?.width ?: 500
-        val altoImagen = bitmapActual?.height ?: 200
+        val anchoBase = bitmapActual?.width ?: 500
+        val altoBase = bitmapActual?.height ?: 200
+        val grosorBorde = 2
+        val bordeTotal = grosorBorde * 2
+
+        val anchoPantalla = resources.displayMetrics.widthPixels
+        val altoPantalla = resources.displayMetrics.heightPixels
+
+        val maxAnchoPermitido = anchoPantalla * 0.80f - bordeTotal
+        val maxAltoPermitido = altoPantalla * 0.50f - bordeTotal
+        val escalaMaxima = min(maxAnchoPermitido / anchoBase, maxAltoPermitido / altoBase).coerceAtLeast(1.0f)
+        val escalaExpandida = min(1.8f, escalaMaxima)
+
+        var escalaActual = 1.0f
+        var expandido = false
+        var animatorZoom: ValueAnimator? = null
 
         val raizVertical = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -119,9 +137,9 @@ class ServicioRecorteFlotante : Service() {
         }
 
         val marcoImagen = FrameLayout(this).apply {
-            setBackgroundColor(Color.DKGRAY)
-            setPadding(6, 6, 6, 6)
-            elevation = 10f
+            setBackgroundColor(Color.parseColor("#88444444"))
+            setPadding(grosorBorde, grosorBorde, grosorBorde, grosorBorde)
+            elevation = 8f
         }
 
         val imageView = ImageView(this).apply {
@@ -134,12 +152,12 @@ class ServicioRecorteFlotante : Service() {
             }
         }
 
-        val paramsImageView = FrameLayout.LayoutParams(anchoImagen, altoImagen)
+        val paramsImageView = FrameLayout.LayoutParams(anchoBase, altoBase)
         marcoImagen.addView(imageView, paramsImageView)
 
         val paramsMarco = LinearLayout.LayoutParams(
-            anchoImagen + 12,
-            altoImagen + 12
+            anchoBase + bordeTotal,
+            altoBase + bordeTotal
         )
 
         val fondoCapsula = GradientDrawable().apply {
@@ -193,6 +211,7 @@ class ServicioRecorteFlotante : Service() {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(28, 16, 28, 16)
             setOnClickListener {
+                HapticaUtil.confirmar(this@ServicioRecorteFlotante)
                 if (bitmapActual != null) {
                     copiarImagenAlPortapapeles(bitmapActual)
                 }
@@ -206,6 +225,7 @@ class ServicioRecorteFlotante : Service() {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(28, 16, 28, 16)
             setOnClickListener {
+                HapticaUtil.tick(this@ServicioRecorteFlotante)
                 stopSelf()
             }
         }
@@ -223,22 +243,96 @@ class ServicioRecorteFlotante : Service() {
         raizVertical.addView(marcoImagen, paramsMarco)
         raizVertical.addView(barraCapsula, paramsCapsula)
 
-        val anchoPantalla = resources.displayMetrics.widthPixels
-        val altoPantalla = resources.displayMetrics.heightPixels
         val margenDerecho = 32
-        val destinoY = (altoPantalla * 0.25f).toInt()
+        val destinoYInicial = (altoPantalla * 0.25f).toInt()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
+            windowAnimations = 0
             gravity = Gravity.TOP or Gravity.START
-            x = (anchoPantalla - (anchoImagen + 12) - margenDerecho).coerceAtLeast(16)
-            y = destinoY
+            x = (anchoPantalla - (anchoBase + bordeTotal) - margenDerecho).coerceAtLeast(16)
+            y = destinoYInicial
         }
+
+        fun alternarDobleToque() {
+            if (vistaFlotante == null) return
+            animatorZoom?.cancel()
+            HapticaUtil.tick(this)
+
+            val escalaInicio = escalaActual
+            val escalaDestino = if (expandido) 1.0f else escalaExpandida
+            expandido = !expandido
+
+            val inicioX = params.x.toFloat()
+            val inicioY = params.y.toFloat()
+            val anchoVentanaInicio = (anchoBase * escalaInicio).toInt() + bordeTotal
+            val altoVentanaInicio = (altoBase * escalaInicio).toInt() + bordeTotal
+
+            val anchoVentanaDestino = (anchoBase * escalaDestino).toInt() + bordeTotal
+            val altoVentanaDestino = (altoBase * escalaDestino).toInt() + bordeTotal
+
+            val centroXInicio = inicioX + anchoVentanaInicio / 2f
+            val bordeInferiorInicio = inicioY + altoVentanaInicio
+            val destinoX = (centroXInicio - anchoVentanaDestino / 2f)
+                .coerceIn(16f, (anchoPantalla - anchoVentanaDestino - 16).coerceAtLeast(16).toFloat())
+            val destinoY = (bordeInferiorInicio - altoVentanaDestino)
+                .coerceIn(60f, (altoPantalla - altoVentanaDestino - 60).coerceAtLeast(60).toFloat())
+
+            animatorZoom = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 320L
+                interpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+                addUpdateListener { anim ->
+                    if (vistaFlotante == null) return@addUpdateListener
+                    val t = anim.animatedValue as Float
+                    val s = escalaInicio + (escalaDestino - escalaInicio) * t
+                    escalaActual = s
+
+                    val nuevoAnchoImg = (anchoBase * s).toInt()
+                    val nuevoAltoImg = (altoBase * s).toInt()
+
+                    paramsImageView.width = nuevoAnchoImg
+                    paramsImageView.height = nuevoAltoImg
+                    imageView.layoutParams = paramsImageView
+
+                    paramsMarco.width = nuevoAnchoImg + bordeTotal
+                    paramsMarco.height = nuevoAltoImg + bordeTotal
+                    marcoImagen.layoutParams = paramsMarco
+
+                    params.x = (inicioX + (destinoX - inicioX) * t).toInt()
+                    params.y = (inicioY + (destinoY - inicioY) * t).toInt()
+
+                    try {
+                        windowManager.updateViewLayout(raizVertical, params)
+                    } catch (_: Exception) {}
+                }
+                start()
+            }
+        }
+
+        val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                HapticaUtil.click(this@ServicioRecorteFlotante)
+                if (barraCapsula.visibility == View.VISIBLE) {
+                    ocultarCapsulaAnimada()
+                } else {
+                    mostrarCapsulaAnimada()
+                }
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                ocultarCapsulaAnimada()
+                alternarDobleToque()
+                return true
+            }
+        })
 
         marcoImagen.setOnTouchListener(object : View.OnTouchListener {
             private var initialX = 0
@@ -248,6 +342,8 @@ class ServicioRecorteFlotante : Service() {
             private var seMovio = false
 
             override fun onTouch(v: View?, event: MotionEvent): Boolean {
+                gestureDetector.onTouchEvent(event)
+
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         initialX = params.x
@@ -264,23 +360,17 @@ class ServicioRecorteFlotante : Service() {
                             seMovio = true
                             ocultarCapsulaAnimada()
                         }
-                        params.x = initialX + dx
-                        params.y = initialY + dy
-                        windowManager.updateViewLayout(raizVertical, params)
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!seMovio) {
-                            if (barraCapsula.visibility == View.VISIBLE) {
-                                ocultarCapsulaAnimada()
-                            } else {
-                                mostrarCapsulaAnimada()
-                            }
+                        if (seMovio) {
+                            params.x = initialX + dx
+                            params.y = initialY + dy
+                            try {
+                                windowManager.updateViewLayout(raizVertical, params)
+                            } catch (_: Exception) {}
                         }
                         return true
                     }
                 }
-                return false
+                return true
             }
         })
 

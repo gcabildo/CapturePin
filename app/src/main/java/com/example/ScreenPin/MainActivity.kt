@@ -1,4 +1,4 @@
-package com.example.aplicacionrecorte
+package com.srcabildini.ScreenPin
 
 import android.Manifest
 import android.content.Intent

@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.example.aplicacionrecorte"
+    namespace = "com.srcabildini.ScreenPin"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.example.aplicacionrecorte"
+        applicationId = "com.srcabildini.capturepin"
         minSdk = 37
         targetSdk = 37
         versionCode = 1

@@ -1,4 +1,4 @@
-package com.example.aplicacionrecorte.ui.theme
+package com.example.ScreenPin.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

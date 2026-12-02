@@ -1,4 +1,4 @@
-package com.example.aplicacionrecorte
+package com.example.ScreenPin
 
 import org.junit.Test
 
